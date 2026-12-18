@@ -15,25 +15,57 @@ jobs:
           git config --global user.email "noreply@snyk.io"
           git config --global user.name "$GITHUB_ACTOR"
           gh repo clone snyk/$DESTINATION_REPOSITORY $DESTINATION_REPOSITORY -- --depth=1 --quiet
-          gh repo clone snyk/user-docs docs -- --depth=1 --quiet
           git -C ./$DESTINATION_REPOSITORY checkout -B $DESTINATION_BRANCH
 
-          cp $SOURCE_PATH ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -e '1,/^---$/c\# Eclipse plugin' \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -E 's#</?(Note|Warning|Info|Tip|Tabs|Tab|Frame|Accordion|AccordionGroup|Steps|Step|Card|CardGroup)( [^>]*)?>##g' \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -e 's|](/|](https://docs.snyk.io/|g' \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -E "s|\!\\[([[:alnum:][:space:][:punct:]]*)\]\(<([[:alnum:][:punct:]\-\.\/:[:space:]\(\)]+)>\)|<img src=\"\2\" alt=\"\1\" />|g" \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -E 's|(\{%.*%\})||g' \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
+          # Fetch the rendered Markdown export from docs.snyk.io (Mintlify after cutover).
+          # Do not clone snyk/user-docs or strip .mdx source — that path is fragile and
+          # was rejected by the docs team in favor of this endpoint.
+          curl -fsSL "$SOURCE_URL" -o ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
+
+          README_PATH="./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT" python3 <<'PY'
+          import os
+          import pathlib
+          import re
+
+          path = pathlib.Path(os.environ["README_PATH"])
+          text = path.read_text(encoding="utf-8")
+
+          # Mintlify: drop YAML frontmatter between the first two --- fences.
+          if text.startswith("---\n"):
+              end = text.find("\n---\n", 4)
+              if end != -1:
+                  text = text[end + 5 :]
+
+          # Mintlify: drop the leading Documentation Index blockquote.
+          # GitBook (pre-cutover) serves a similar agent/llms.txt preamble blockquote.
+          text = re.sub(
+              r"(?s)\A(?:\s*>[^\n]*\n)+\n*",
+              lambda m: (
+                  ""
+                  if re.search(
+                      r"Documentation Index|llms\.txt|Markdown versions of documentation",
+                      m.group(0),
+                  )
+                  else m.group(0)
+              ),
+              text,
+              count=1,
+          )
+
+          # GitBook (pre-cutover): drop the trailing Agent Instructions appendix.
+          text = re.split(r"\n---\n+# Agent Instructions\b", text, maxsplit=1)[0]
+
+          # GitBook (pre-cutover): drop liquid hint wrappers; keep inner content.
+          text = re.sub(r"\{%.*?%\}", "", text)
+
+          text = text.strip() + "\n"
+          if not re.search(r"(?m)^#\s+\S", text):
+              raise SystemExit("README sync: fetched markdown has no top-level heading")
+          if len(text) < 200:
+              raise SystemExit("README sync: fetched markdown is unexpectedly short")
+
+          path.write_text(text, encoding="utf-8")
+          PY
 
           if [[ $(git -C ./$DESTINATION_REPOSITORY status --porcelain) ]]; then
             echo "Documentation changes detected"
@@ -58,9 +90,9 @@ jobs:
             echo "No documentation changes detected, exiting."
           fi
         env:
-          SOURCE_PATH: ./docs/developer-tools/integrations/snyk-ide-plugins-and-extensions/eclipse-plugin.mdx
+          SOURCE_URL: https://docs.snyk.io/developer-tools/integrations/snyk-ide-plugins-and-extensions/eclipse-plugin.md
           FILE_TO_COMMIT: README.md
           DESTINATION_REPOSITORY: snyk-eclipse-plugin
           DESTINATION_BRANCH: docs/automatic-gitbook-update
-          MESSAGE: 'docs: synchronizing README from snyk/user-docs'
+          MESSAGE: 'docs: synchronizing README from docs.snyk.io'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
