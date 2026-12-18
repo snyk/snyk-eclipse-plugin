@@ -20,52 +20,12 @@ jobs:
           # Fetch the rendered Markdown export from docs.snyk.io (Mintlify after cutover).
           # Do not clone snyk/user-docs or strip .mdx source — that path is fragile and
           # was rejected by the docs team in favor of this endpoint.
-          curl -fsSL "$SOURCE_URL" -o ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
+          curl --fail --silent --show-error --location \
+            --proto '=https' --max-time 60 \
+            "$SOURCE_URL" -o ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
 
-          README_PATH="./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT" python3 <<'PY'
-          import os
-          import pathlib
-          import re
-
-          path = pathlib.Path(os.environ["README_PATH"])
-          text = path.read_text(encoding="utf-8")
-
-          # Mintlify: drop YAML frontmatter between the first two --- fences.
-          if text.startswith("---\n"):
-              end = text.find("\n---\n", 4)
-              if end != -1:
-                  text = text[end + 5 :]
-
-          # Mintlify: drop the leading Documentation Index blockquote.
-          # GitBook (pre-cutover) serves a similar agent/llms.txt preamble blockquote.
-          text = re.sub(
-              r"(?s)\A(?:\s*>[^\n]*\n)+\n*",
-              lambda m: (
-                  ""
-                  if re.search(
-                      r"Documentation Index|llms\.txt|Markdown versions of documentation",
-                      m.group(0),
-                  )
-                  else m.group(0)
-              ),
-              text,
-              count=1,
-          )
-
-          # GitBook (pre-cutover): drop the trailing Agent Instructions appendix.
-          text = re.split(r"\n---\n+# Agent Instructions\b", text, maxsplit=1)[0]
-
-          # GitBook (pre-cutover): drop liquid hint wrappers; keep inner content.
-          text = re.sub(r"\{%.*?%\}", "", text)
-
-          text = text.strip() + "\n"
-          if not re.search(r"(?m)^#\s+\S", text):
-              raise SystemExit("README sync: fetched markdown has no top-level heading")
-          if len(text) < 200:
-              raise SystemExit("README sync: fetched markdown is unexpectedly short")
-
-          path.write_text(text, encoding="utf-8")
-          PY
+          python3 ./$DESTINATION_REPOSITORY/scripts/readme_sync_transform.py \
+            ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
 
           if [[ $(git -C ./$DESTINATION_REPOSITORY status --porcelain) ]]; then
             echo "Documentation changes detected"
@@ -81,7 +41,7 @@ jobs:
               --field branch="$DESTINATION_BRANCH" \
               --field sha="$SHA"
 
-            if [[ ! $(gh pr list --search "$MESSAGE" 2>&1 | grep -e "$MESSAGE";) ]]; then
+            if [[ -z "$(gh pr list --head "$DESTINATION_BRANCH" --state open --json number --jq '.[].number')" ]]; then
               echo "Creating PR"
               gh pr create --title="$MESSAGE" --body="Automatic PR controlled by GitHub Action." --head $DESTINATION_BRANCH
             fi
