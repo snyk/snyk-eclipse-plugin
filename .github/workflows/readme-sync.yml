@@ -10,30 +10,30 @@ jobs:
     name: synchronize-readme
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - run: |
           gh auth setup-git
           git config --global user.email "noreply@snyk.io"
           git config --global user.name "$GITHUB_ACTOR"
           gh repo clone snyk/$DESTINATION_REPOSITORY $DESTINATION_REPOSITORY -- --depth=1 --quiet
-          gh repo clone snyk/user-docs docs -- --depth=1 --quiet
           git -C ./$DESTINATION_REPOSITORY checkout -B $DESTINATION_BRANCH
 
-          cp $SOURCE_PATH ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -e '1,/^---$/c\# Eclipse plugin' \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -E 's#</?(Note|Warning|Info|Tip|Tabs|Tab|Frame|Accordion|AccordionGroup|Steps|Step|Card|CardGroup)( [^>]*)?>##g' \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -e 's|](/|](https://docs.snyk.io/|g' \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -E "s|\!\\[([[:alnum:][:space:][:punct:]]*)\]\(<([[:alnum:][:punct:]\-\.\/:[:space:]\(\)]+)>\)|<img src=\"\2\" alt=\"\1\" />|g" \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
-          sed -i \
-              -E 's|(\{%.*%\})||g' \
-              ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
+          # Fetch the rendered Markdown export from docs.snyk.io (Mintlify after cutover).
+          # Do not clone snyk/user-docs or strip .mdx source — that path is fragile and
+          # was rejected by the docs team in favor of this endpoint.
+          # Transform script comes from this workflow's checkout (github.ref), not from the
+          # destination clone, so workflow_dispatch on a branch tests that branch's logic.
+          EFFECTIVE_URL=$(curl --fail --silent --show-error --location \
+            --proto '=https' --max-time 60 --max-filesize 1048576 \
+            --max-redirs 5 -w '%{url_effective}' -o ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT \
+            "$SOURCE_URL")
+          if [[ "$EFFECTIVE_URL" != "$SOURCE_URL" ]]; then
+            echo "README sync: refused download from unexpected URL: $EFFECTIVE_URL" >&2
+            exit 1
+          fi
+
+          python3 ./scripts/readme_sync_transform.py \
+            ./$DESTINATION_REPOSITORY/$FILE_TO_COMMIT
 
           if [[ $(git -C ./$DESTINATION_REPOSITORY status --porcelain) ]]; then
             echo "Documentation changes detected"
@@ -49,7 +49,8 @@ jobs:
               --field branch="$DESTINATION_BRANCH" \
               --field sha="$SHA"
 
-            if [[ ! $(gh pr list --search "$MESSAGE" 2>&1 | grep -e "$MESSAGE";) ]]; then
+            PR_NUMBERS=$(gh pr list --head "$DESTINATION_BRANCH" --state open --json number --jq '.[].number')
+            if [[ -z "$PR_NUMBERS" ]]; then
               echo "Creating PR"
               gh pr create --title="$MESSAGE" --body="Automatic PR controlled by GitHub Action." --head $DESTINATION_BRANCH
             fi
@@ -58,9 +59,9 @@ jobs:
             echo "No documentation changes detected, exiting."
           fi
         env:
-          SOURCE_PATH: ./docs/developer-tools/integrations/snyk-ide-plugins-and-extensions/eclipse-plugin.mdx
+          SOURCE_URL: https://docs.snyk.io/developer-tools/integrations/snyk-ide-plugins-and-extensions/eclipse-plugin.md
           FILE_TO_COMMIT: README.md
           DESTINATION_REPOSITORY: snyk-eclipse-plugin
           DESTINATION_BRANCH: docs/automatic-gitbook-update
-          MESSAGE: 'docs: synchronizing README from snyk/user-docs'
+          MESSAGE: 'docs: synchronizing README from docs.snyk.io'
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
