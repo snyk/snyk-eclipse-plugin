@@ -71,6 +71,25 @@ class ReadmeSyncTransformTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "HTML"):
             transform("<!DOCTYPE html><html><body>" + ("x" * 200) + "</body></html>\n")
 
+    def test_allows_fenced_html_examples(self) -> None:
+        raw = (
+            f"{MIN_BODY}"
+            "Example:\n\n"
+            "```html\n"
+            "<!DOCTYPE html><html></html>\n"
+            "```\n"
+        )
+        out = transform(raw)
+        self.assertIn("<!DOCTYPE html>", out)
+
+    def test_rejects_soft_404_case_insensitive(self) -> None:
+        with self.assertRaisesRegex(ValueError, "soft-404"):
+            transform("# page not found\n\n" + ("missing page. " * 20) + "\n")
+
+    def test_strips_bom_before_frontmatter(self) -> None:
+        out = transform(f"\ufeff---\ntitle: x\n---\n{MIN_BODY}")
+        self.assertTrue(out.startswith("# Eclipse plugin\n"))
+
     def test_rejects_short_or_headingless_body(self) -> None:
         with self.assertRaisesRegex(ValueError, "top-level heading"):
             transform("just prose without a heading " * 20 + "\n")
