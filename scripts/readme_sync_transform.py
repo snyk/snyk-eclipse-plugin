@@ -46,6 +46,12 @@ def transform(text: str) -> str:
     # GitBook (pre-cutover): drop liquid hint wrappers; keep inner content.
     text = re.sub(r"\{%.*?%\}", "", text)
 
+    text = re.sub(
+        r"(\]\(<?https://docs\.snyk\.io/[^)\s#?>]*?)\.md(?=[)#?>\s])",
+        r"\1",
+        text,
+    )
+
     text = text.strip() + "\n"
 
     # Only reject document-leading HTML so fenced HTML examples in docs stay valid.

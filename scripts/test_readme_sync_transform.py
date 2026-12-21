@@ -32,6 +32,22 @@ class ReadmeSyncTransformTest(unittest.TestCase):
         self.assertNotIn("Documentation Index", out)
         self.assertNotIn("---\n", out[:20])
 
+    def test_strips_md_extension_from_docs_snyk_io_links(self) -> None:
+        raw = (
+            f"{MIN_BODY}\n"
+            "[a](https://docs.snyk.io/foo/bar.md) "
+            "[b](https://docs.snyk.io/foo/bar.md#anchor) "
+            "[c](https://docs.snyk.io/foo/bar.md?x=1#anchor) "
+            "[d](https://example.com/x.md) "
+            "[e](https://docs.snyk.io/foo/bar)\n"
+        )
+        out = transform(raw)
+        self.assertIn("[a](https://docs.snyk.io/foo/bar)", out)
+        self.assertIn("[b](https://docs.snyk.io/foo/bar#anchor)", out)
+        self.assertIn("[c](https://docs.snyk.io/foo/bar?x=1#anchor)", out)
+        self.assertIn("[d](https://example.com/x.md)", out)
+        self.assertIn("[e](https://docs.snyk.io/foo/bar)", out)
+
     def test_strips_empty_frontmatter(self) -> None:
         out = transform(f"---\n---\n{MIN_BODY}")
         self.assertTrue(out.startswith("# Eclipse plugin\n"))
